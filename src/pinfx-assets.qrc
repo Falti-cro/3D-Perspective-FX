@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/bezier">
+    <file alias="bezier_icon_down.png">Assets/bezier_icon_down.png</file>
+    <file alias="bezier_icon_up.png">Assets/bezier_icon_up.png</file>
+  </qresource>
+</RCC>

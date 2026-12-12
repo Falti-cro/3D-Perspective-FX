@@ -1638,7 +1638,7 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const double deltaY=(mouseDy-edgeDy*deltaX)/std::max(1.0,r.h);
             obs_data_t *settings=obs_source_get_settings(filter);
             if(draggingBezier < 4){
-                const double value=std::clamp(dragStartBezierValue+deltaY*2.0,-0.75,0.75);
+                const double value=std::clamp(dragStartBezierValue+deltaY,-0.75,0.75);
                 const double minX=draggingBezier%2==0?0.05:0.10;
                 const double maxX=draggingBezier%2==0?0.90:0.95;
                 const double candidateX=std::clamp(dragStartBezierX+deltaX,minX,maxX);

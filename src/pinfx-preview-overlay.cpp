@@ -448,7 +448,7 @@ gs_texture_t *loadEmbeddedIcon(const char *resourcePath)
     const uint8_t *pixels[] = {image.constBits()};
     return gs_texture_create((uint32_t)image.width(),
                              (uint32_t)image.height(),
-                             GS_RGBA, 1, pixels, GS_TEXTURE_NONE);
+                             GS_RGBA, 1, pixels, 0);
 }
 
 void drawIcon(gs_effect_t *effect, gs_eparam_t *imageParam,

@@ -704,7 +704,7 @@ bool PinFXPreviewOverlay::applyFilterWindowLayout(QWidget *window)
         bool hintFound = false;
         for (QLabel *label : window->findChildren<QLabel *>()) {
             if (label->text().startsWith(QStringLiteral(
-                    "Hold SHIFT to move sides parallel."))) {
+                    "CORNERS: Drag freely."))) {
                 hintFound = true;
                 break;
             }
@@ -730,7 +730,7 @@ bool PinFXPreviewOverlay::applyFilterWindowLayout(QWidget *window)
 
         for (QLabel *label : window->findChildren<QLabel *>()) {
             if (label->text().startsWith(QStringLiteral(
-                    "Hold SHIFT to move sides parallel."))) {
+                    "CORNERS: Drag freely."))) {
                 label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                 label->setWordWrap(true);
                 label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);

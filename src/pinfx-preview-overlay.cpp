@@ -1849,6 +1849,8 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const Corners corners=readCorners(filter);
             double h[8];
             double edgeDx=r.w,edgeDy=0.0;
+            Point bezierEdgeA{},bezierEdgeB{};
+            bool haveBezierEdge=false;
             if(solveHomography(corners,h)) {
                 obs_data_t *vs=obs_source_get_settings(filter);
                 const double zoom=std::clamp(obs_data_get_double(vs,"zoom"),0.1,1.0);
@@ -1865,10 +1867,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 };
                 const int a=draggingBezier<2?0:3;
                 const int b=draggingBezier<2?1:2;
-                const Point pa=mapPoint(h,uv[a].x,uv[a].y);
-                const Point pb=mapPoint(h,uv[b].x,uv[b].y);
-                edgeDx=(pb.x-pa.x)*r.w;
-                edgeDy=(pb.y-pa.y)*r.h;
+                bezierEdgeA=mapPoint(h,uv[a].x,uv[a].y);
+                bezierEdgeB=mapPoint(h,uv[b].x,uv[b].y);
+                edgeDx=(bezierEdgeB.x-bezierEdgeA.x)*r.w;
+                edgeDy=(bezierEdgeB.y-bezierEdgeA.y)*r.h;
+                haveBezierEdge=true;
             }
             const double dParam=std::abs(edgeDx)>1.0e-6?dx/edgeDx:0.0;
             const double dCurve=(dy-edgeDy*dParam)/std::max(1.0,r.h);
@@ -1892,13 +1895,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             // Keep the physical cursor centered on the moved diamond handle.
             // Recompute its actual preview position from the updated control
             // values so perspective and the paired edge geometry are respected.
-            if (r.w>0.0 && r.h>0.0) {
-                const int a=draggingBezier<2?0:3;
-                const int b=draggingBezier<2?1:2;
-                const Point pa=mapPoint(h,uv[a].x,uv[a].y);
-                const Point pb=mapPoint(h,uv[b].x,uv[b].y);
-                const double handleX=pa.x+(pb.x-pa.x)*newX;
-                const double handleY=pa.y+(pb.y-pa.y)*newX+newY;
+            if (haveBezierEdge && r.w>0.0 && r.h>0.0) {
+                const double handleX=bezierEdgeA.x+
+                    (bezierEdgeB.x-bezierEdgeA.x)*newX;
+                const double handleY=bezierEdgeA.y+
+                    (bezierEdgeB.y-bezierEdgeA.y)*newX+newY;
                 const QPoint localCursor(
                     qRound((r.x+handleX*r.w)/dpr),
                     qRound((r.y+handleY*r.h)/dpr));

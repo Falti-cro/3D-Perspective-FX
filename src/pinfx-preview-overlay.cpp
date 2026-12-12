@@ -418,12 +418,14 @@ void circle(const Vec2 &center, double radius)
     }
 }
 
-void triangleHandle(const Vec2 &center, double size, bool pointsDown)
+void diamondHandle(const Vec2 &center, double size)
 {
-    const Vec2 a{center.x-size, center.y+(pointsDown?-size:size)};
-    const Vec2 b{center.x+size, center.y+(pointsDown?-size:size)};
-    const Vec2 c{center.x, center.y+(pointsDown?size:-size)};
-    triangle(a,b,c);
+    const Vec2 top{center.x, center.y-size};
+    const Vec2 right{center.x+size, center.y};
+    const Vec2 bottom{center.x, center.y+size};
+    const Vec2 left{center.x-size, center.y};
+    triangle(top,right,bottom);
+    triangle(top,bottom,left);
 }
 
 void square(const Vec2 &center, double halfSize)
@@ -1308,9 +1310,9 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             {points[3].x+(points[2].x-points[3].x)*curveX[3], points[3].y+(points[2].y-points[3].y)*curveX[3]+curve[3]*r.h}
         };
         vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) triangleHandle(p, 8.0, true); });
+        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) diamondHandle(p, 8.0); });
         vec4_set(&color, 0.15f, 0.82f, 1.0f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) triangleHandle(p, 5.5, true); });
+        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) diamondHandle(p, 5.5); });
 
 
     }
@@ -1480,7 +1482,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             dragStartParentName=QString::fromUtf8(obs_source_get_name(source));
             dragStartFilterName=QString::fromUtf8(obs_source_get_name(filter));
             dragStartX=px; dragStartY=py;
-            displayWidget->setCursor(Qt::SizeVerCursor); displayWidget->grabMouse();
+            displayWidget->setFocusPolicy(Qt::StrongFocus);
+            displayWidget->setFocus(Qt::MouseFocusReason);
+            displayWidget->setCursor(Qt::CrossCursor);
+            displayWidget->grabMouse();
             obs_source_release(source); obs_source_release(filter); mouse->accept(); return true;
         }
 
@@ -1584,11 +1589,53 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
 
     if (event->type() == QEvent::MouseMove && draggingBezier >= 0) {
         auto *mouse=static_cast<QMouseEvent*>(event);
-        obs_source_t *filter=nullptr; { std::lock_guard<std::mutex> lock(stateMutex); if(filterSource) filter=obs_weak_source_get_source(filterSource); }
-        if(filter){
+        obs_source_t *filter=nullptr;
+        obs_source_t *source=nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if(filterSource) filter=obs_weak_source_get_source(filterSource);
+            if(targetSource) source=obs_weak_source_get_source(targetSource);
+        }
+        if(filter && source){
             const double dpr=displayWidget->devicePixelRatioF();
-            const double deltaY=(mouse->position().y()*dpr-dragStartY)/std::max(1.0,displayWidget->height()*dpr);
-            const double deltaX=(mouse->position().x()*dpr-dragStartX)/std::max(1.0,displayWidget->width()*dpr);
+            const uint32_t dw=(uint32_t)std::max(1.0,displayWidget->width()*dpr);
+            const uint32_t dh=(uint32_t)std::max(1.0,displayWidget->height()*dpr);
+            const Rect canvas=fittedImageRect(obs_source_get_base_width(source),
+                                              obs_source_get_base_height(source),dw,dh);
+            const Rect r=insetImageRect(canvas,kPreviewFrameThickness);
+            const double mouseDx=mouse->position().x()*dpr-dragStartX;
+            const double mouseDy=mouse->position().y()*dpr-dragStartY;
+            const Corners corners=readCorners(filter);
+            double homography[8];
+            double edgeDx=r.w, edgeDy=0.0;
+            if (solveHomography(corners,homography)) {
+                obs_data_t *viewSettings=obs_source_get_settings(filter);
+                const double zoom=std::clamp(obs_data_get_double(viewSettings,"zoom"),0.1,1.0);
+                const double rotation=obs_data_get_double(viewSettings,"rotation");
+                obs_data_release(viewSettings);
+                const double inset=(1.0-zoom)*0.5;
+                const uint32_t sw=obs_source_get_base_width(source);
+                const uint32_t sh=obs_source_get_base_height(source);
+                const Point uv[4]={
+                    rotateSourcePoint(inset,inset,rotation,zoom,sw,sh),
+                    rotateSourcePoint(1.0-inset,inset,rotation,zoom,sw,sh),
+                    rotateSourcePoint(1.0-inset,1.0-inset,rotation,zoom,sw,sh),
+                    rotateSourcePoint(inset,1.0-inset,rotation,zoom,sw,sh)
+                };
+                const int a=draggingBezier<2?0:3;
+                const int b=draggingBezier<2?1:2;
+                const Point pa=mapPoint(homography,uv[a].x,uv[a].y);
+                const Point pb=mapPoint(homography,uv[b].x,uv[b].y);
+                edgeDx=(pb.x-pa.x)*r.w;
+                edgeDy=(pb.y-pa.y)*r.h;
+            }
+            // Invert the handle's actual screen-space movement: horizontal
+            // parameter movement follows the transformed edge, while the
+            // curve value moves it vertically. This keeps the cursor on the
+            // diamond instead of applying a widget-size multiplier.
+            const double deltaX=std::abs(edgeDx)>1.0e-6
+                ? mouseDx/edgeDx : 0.0;
+            const double deltaY=(mouseDy-edgeDy*deltaX)/std::max(1.0,r.h);
             obs_data_t *settings=obs_source_get_settings(filter);
             if(draggingBezier < 4){
                 const double value=std::clamp(dragStartBezierValue+deltaY*2.0,-0.75,0.75);
@@ -1603,8 +1650,10 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 obs_data_set_double(settings,keys[draggingBezier],value);
                 obs_data_set_double(settings,xKeys[draggingBezier],std::clamp(constrainedX,minX,maxX));
             }
-            obs_source_update(filter,settings); obs_data_release(settings); obs_source_release(filter);
+            obs_source_update(filter,settings); obs_data_release(settings);
         }
+        if(source) obs_source_release(source);
+        if(filter) obs_source_release(filter);
         displayWidget->update(); mouse->accept(); return true;
     }
 
@@ -1664,6 +1713,35 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 p[i]={r.x+q.x*r.w,r.y+q.y*r.h};
             }
 
+            obs_data_t *hoverCurveData = obs_source_get_settings(filter);
+            const double hoverCurve[4] = {
+                obs_data_get_double(hoverCurveData,"curve_top_1"),
+                obs_data_get_double(hoverCurveData,"curve_top_2"),
+                obs_data_get_double(hoverCurveData,"curve_bottom_1"),
+                obs_data_get_double(hoverCurveData,"curve_bottom_2")
+            };
+            const double hoverCurveX[4] = {
+                obs_data_get_double(hoverCurveData,"curve_top_1_x"),
+                obs_data_get_double(hoverCurveData,"curve_top_2_x"),
+                obs_data_get_double(hoverCurveData,"curve_bottom_1_x"),
+                obs_data_get_double(hoverCurveData,"curve_bottom_2_x")
+            };
+            obs_data_release(hoverCurveData);
+            const Vec2 bezierHover[4] = {
+                {p[0].x+(p[1].x-p[0].x)*hoverCurveX[0], p[0].y+(p[1].y-p[0].y)*hoverCurveX[0]+hoverCurve[0]*r.h},
+                {p[0].x+(p[1].x-p[0].x)*hoverCurveX[1], p[0].y+(p[1].y-p[0].y)*hoverCurveX[1]+hoverCurve[1]*r.h},
+                {p[3].x+(p[2].x-p[3].x)*hoverCurveX[2], p[3].y+(p[2].y-p[3].y)*hoverCurveX[2]+hoverCurve[2]*r.h},
+                {p[3].x+(p[2].x-p[3].x)*hoverCurveX[3], p[3].y+(p[2].y-p[3].y)*hoverCurveX[3]+hoverCurve[3]*r.h}
+            };
+            bool onBezier=false;
+            for (const Vec2 &q : bezierHover) {
+                const double dx=q.x-px, dy=q.y-py;
+                if (dx*dx+dy*dy <= 12.0*dpr*12.0*dpr) {
+                    onBezier=true;
+                    break;
+                }
+            }
+
             bool onCorner=false;
             for (const Vec2 &q : p) {
                 const double dx=q.x-px, dy=q.y-py;
@@ -1686,7 +1764,12 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 }
             }
 
-            if (onCorner) {
+            if (onBezier) {
+                hoveringEdge = false;
+                hoveringCorner = false;
+                shiftCursorTimer.stop();
+                displayWidget->setCursor(Qt::CrossCursor);
+            } else if (onCorner) {
                 hoveringEdge = false;
                 hoveringCorner = true;
                 shiftCursorTimer.start();
@@ -1734,6 +1817,81 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         obs_source_release(source);
         obs_source_release(filter);
         return QObject::eventFilter(watched, event);
+    }
+
+    // Arrow keys nudge the selected Bézier handle by exactly one
+    // physical preview pixel while its mouse drag is active.
+    if (event->type() == QEvent::KeyPress && draggingBezier >= 0 &&
+        (QApplication::mouseButtons() & Qt::LeftButton)) {
+        auto *key=static_cast<QKeyEvent *>(event);
+        double dx=0.0,dy=0.0;
+        switch(key->key()) {
+        case Qt::Key_Left: dx=-1.0; break;
+        case Qt::Key_Right: dx=1.0; break;
+        case Qt::Key_Up: dy=-1.0; break;
+        case Qt::Key_Down: dy=1.0; break;
+        default: return QObject::eventFilter(watched,event);
+        }
+        obs_source_t *filter=nullptr;
+        obs_source_t *source=nullptr;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if(filterSource) filter=obs_weak_source_get_source(filterSource);
+            if(targetSource) source=obs_weak_source_get_source(targetSource);
+        }
+        if(filter && source) {
+            const double dpr=displayWidget->devicePixelRatioF();
+            const uint32_t dw=(uint32_t)std::max(1.0,displayWidget->width()*dpr);
+            const uint32_t dh=(uint32_t)std::max(1.0,displayWidget->height()*dpr);
+            const Rect canvas=fittedImageRect(obs_source_get_base_width(source),
+                                              obs_source_get_base_height(source),dw,dh);
+            const Rect r=insetImageRect(canvas,kPreviewFrameThickness);
+            const Corners corners=readCorners(filter);
+            double h[8];
+            double edgeDx=r.w,edgeDy=0.0;
+            if(solveHomography(corners,h)) {
+                obs_data_t *vs=obs_source_get_settings(filter);
+                const double zoom=std::clamp(obs_data_get_double(vs,"zoom"),0.1,1.0);
+                const double rotation=obs_data_get_double(vs,"rotation");
+                obs_data_release(vs);
+                const double inset=(1.0-zoom)*0.5;
+                const uint32_t sw=obs_source_get_base_width(source);
+                const uint32_t sh=obs_source_get_base_height(source);
+                const Point uv[4]={
+                    rotateSourcePoint(inset,inset,rotation,zoom,sw,sh),
+                    rotateSourcePoint(1.0-inset,inset,rotation,zoom,sw,sh),
+                    rotateSourcePoint(1.0-inset,1.0-inset,rotation,zoom,sw,sh),
+                    rotateSourcePoint(inset,1.0-inset,rotation,zoom,sw,sh)
+                };
+                const int a=draggingBezier<2?0:3;
+                const int b=draggingBezier<2?1:2;
+                const Point pa=mapPoint(h,uv[a].x,uv[a].y);
+                const Point pb=mapPoint(h,uv[b].x,uv[b].y);
+                edgeDx=(pb.x-pa.x)*r.w;
+                edgeDy=(pb.y-pa.y)*r.h;
+            }
+            const double dParam=std::abs(edgeDx)>1.0e-6?dx/edgeDx:0.0;
+            const double dCurve=(dy-edgeDy*dParam)/std::max(1.0,r.h);
+            obs_data_t *settings=obs_source_get_settings(filter);
+            static const char *keys[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
+            static const char *xKeys[4]={"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
+            const int mate=draggingBezier%2==0?draggingBezier+1:draggingBezier-1;
+            const double minX=draggingBezier%2==0?0.05:0.10;
+            const double maxX=draggingBezier%2==0?0.90:0.95;
+            const double mateX=obs_data_get_double(settings,xKeys[mate]);
+            const double candidateX=obs_data_get_double(settings,xKeys[draggingBezier])+dParam;
+            const double limitedX=draggingBezier%2==0?std::min(candidateX,mateX-0.05):std::max(candidateX,mateX+0.05);
+            const double candidateY=obs_data_get_double(settings,keys[draggingBezier])+dCurve;
+            obs_data_set_double(settings,xKeys[draggingBezier],std::clamp(limitedX,minX,maxX));
+            obs_data_set_double(settings,keys[draggingBezier],std::clamp(candidateY,-0.75,0.75));
+            obs_source_update(filter,settings);
+            obs_data_release(settings);
+            displayWidget->update();
+        }
+        if(source) obs_source_release(source);
+        if(filter) obs_source_release(filter);
+        key->accept();
+        return true;
     }
 
     // Arrow keys nudge the selected corner while the left mouse button

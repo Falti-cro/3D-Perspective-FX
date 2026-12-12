@@ -10,6 +10,7 @@
 #include <obs.hpp>
 
 #include <QApplication>
+#include <QImage>
 #include <QCursor>
 #include <QMouseEvent>
 #include <QKeyEvent>
@@ -437,6 +438,35 @@ void square(const Vec2 &center, double halfSize)
     triangle(tl,tr,br);
     triangle(tl,br,bl);
 }
+
+gs_texture_t *loadEmbeddedIcon(const char *resourcePath)
+{
+    QImage image(QString::fromUtf8(resourcePath));
+    if (image.isNull())
+        return nullptr;
+    image = image.convertToFormat(QImage::Format_RGBA8888);
+    const uint8_t *pixels[] = {image.constBits()};
+    return gs_texture_create((uint32_t)image.width(),
+                             (uint32_t)image.height(),
+                             GS_RGBA, 1, pixels, GS_TEXTURE_NONE);
+}
+
+void drawIcon(gs_effect_t *effect, gs_eparam_t *imageParam,
+              gs_texture_t *texture, const Vec2 &center, double size)
+{
+    if (!effect || !imageParam || !texture || size <= 0.0)
+        return;
+    gs_effect_set_texture(imageParam, texture);
+    while (gs_effect_loop(effect, "Draw")) {
+        gs_matrix_push();
+        gs_matrix_translate3f((float)(center.x-size*0.5),
+                              (float)(center.y-size*0.5), 0.0f);
+        gs_draw_sprite(texture, 0, (uint32_t)std::ceil(size),
+                       (uint32_t)std::ceil(size));
+        gs_matrix_pop();
+    }
+}
+
 
 void filledRect(double x, double y, double width, double height)
 {
@@ -1309,10 +1339,35 @@ void PinFXPreviewOverlay::drawHandles(uint32_t cx, uint32_t cy)
             {points[3].x+(points[2].x-points[3].x)*curveX[2], points[3].y+(points[2].y-points[3].y)*curveX[2]+curve[2]*r.h},
             {points[3].x+(points[2].x-points[3].x)*curveX[3], points[3].y+(points[2].y-points[3].y)*curveX[3]+curve[3]*r.h}
         };
-        vec4_set(&color, 0.08f, 0.08f, 0.08f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) diamondHandle(p, 8.0); });
-        vec4_set(&color, 0.15f, 0.82f, 1.0f, 1.0f);
-        drawSolid(solid, colorParam, color, [&] { for (const Vec2 &p : bezierHandles) diamondHandle(p, 5.5); });
+        // Load the two direction-specific PNGs once on the OBS graphics
+        // thread. Qt's AUTORCC embeds the files in the DLL; no sidecar assets
+        // are required at install or runtime.
+        static gs_texture_t *bezierDownTexture =
+            loadEmbeddedIcon(":/bezier/bezier_icon_down.png");
+        static gs_texture_t *bezierUpTexture =
+            loadEmbeddedIcon(":/bezier/bezier_icon_up.png");
+        gs_effect_t *imageEffect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+        gs_eparam_t *imageParam = imageEffect
+            ? gs_effect_get_param_by_name(imageEffect, "image") : nullptr;
+        constexpr double bezierIconSize = 30.0;
+        if (bezierDownTexture && bezierUpTexture && imageEffect && imageParam) {
+            // The top edge bows down; the bottom edge bows up.
+            drawIcon(imageEffect, imageParam, bezierDownTexture,
+                     bezierHandles[0], bezierIconSize);
+            drawIcon(imageEffect, imageParam, bezierDownTexture,
+                     bezierHandles[1], bezierIconSize);
+            drawIcon(imageEffect, imageParam, bezierUpTexture,
+                     bezierHandles[2], bezierIconSize);
+            drawIcon(imageEffect, imageParam, bezierUpTexture,
+                     bezierHandles[3], bezierIconSize);
+        } else {
+            // Keep the controls usable if an embedded resource cannot load.
+            vec4_set(&color, 1.0f, 0.12f, 0.58f, 1.0f);
+            drawSolid(solid, colorParam, color, [&] {
+                for (const Vec2 &p : bezierHandles)
+                    square(p, 6.5);
+            });
+        }
 
 
     }

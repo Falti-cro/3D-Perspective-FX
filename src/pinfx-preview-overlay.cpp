@@ -1882,10 +1882,28 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             const double candidateX=obs_data_get_double(settings,xKeys[draggingBezier])+dParam;
             const double limitedX=draggingBezier%2==0?std::min(candidateX,mateX-0.05):std::max(candidateX,mateX+0.05);
             const double candidateY=obs_data_get_double(settings,keys[draggingBezier])+dCurve;
-            obs_data_set_double(settings,xKeys[draggingBezier],std::clamp(limitedX,minX,maxX));
-            obs_data_set_double(settings,keys[draggingBezier],std::clamp(candidateY,-0.75,0.75));
+            const double newX=std::clamp(limitedX,minX,maxX);
+            const double newY=std::clamp(candidateY,-0.75,0.75);
+            obs_data_set_double(settings,xKeys[draggingBezier],newX);
+            obs_data_set_double(settings,keys[draggingBezier],newY);
             obs_source_update(filter,settings);
             obs_data_release(settings);
+
+            // Keep the physical cursor centered on the moved diamond handle.
+            // Recompute its actual preview position from the updated control
+            // values so perspective and the paired edge geometry are respected.
+            if (r.w>0.0 && r.h>0.0) {
+                const int a=draggingBezier<2?0:3;
+                const int b=draggingBezier<2?1:2;
+                const Point pa=mapPoint(h,uv[a].x,uv[a].y);
+                const Point pb=mapPoint(h,uv[b].x,uv[b].y);
+                const double handleX=pa.x+(pb.x-pa.x)*newX;
+                const double handleY=pa.y+(pb.y-pa.y)*newX+newY;
+                const QPoint localCursor(
+                    qRound((r.x+handleX*r.w)/dpr),
+                    qRound((r.y+handleY*r.h)/dpr));
+                QCursor::setPos(displayWidget->mapToGlobal(localCursor));
+            }
             displayWidget->update();
         }
         if(source) obs_source_release(source);

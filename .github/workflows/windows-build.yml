@@ -167,12 +167,6 @@ jobs:
             $archive.Dispose()
           }
 
-      - name: Upload Windows setup.exe
-        uses: actions/upload-artifact@v6
-        with:
-          name: 3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}
-          path: installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe
-          if-no-files-found: error
       - name: Upload installer ZIP
         uses: actions/upload-artifact@v6
         with:
@@ -212,5 +206,4 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: |
             OBS-3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip
-            installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe
             installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip

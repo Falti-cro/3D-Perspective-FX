@@ -283,6 +283,12 @@ double cubicBezierYAtX(double x, double y1, double y2, double x1, double x2){
 Point mapCurvedPoint(const double h[8], double u, double v,
                      const std::array<double,4>& c,
                      const std::array<double,4>& x){
+    // The left and right boundaries are anchored to the homography.
+    // Bézier controls may bend the top/bottom edges between corners, but
+    // must never displace either endpoint or any point on the side edges.
+    if (u <= 0.0 || u >= 1.0)
+        return mapPoint(h, u, v);
+
     // Vertical Bezier deformation controls the actual curved surface.
     // Horizontal distribution is deliberately NOT applied to geometry.
     const double top = cubicBezierYAtX(u, c[0], c[1], x[0], x[1]);

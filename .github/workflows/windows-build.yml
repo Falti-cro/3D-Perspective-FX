@@ -150,12 +150,36 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
           $setup = "installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe"
           if (!(Test-Path $setup)) { throw "Setup executable not found: $setup" }
+      - name: Create installer ZIP
+        shell: pwsh
+        run: |
+          $setup = "installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe"
+          $zip = "installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip"
+          if (!(Test-Path $setup)) { throw "Setup executable not found: $setup" }
+          Compress-Archive -Path $setup -DestinationPath $zip -Force
+          if (!(Test-Path $zip)) { throw "Installer ZIP was not created: $zip" }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            if (!($archive.Entries.FullName | Where-Object { $_ -eq "3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe" })) {
+              throw "Installer EXE missing from installer ZIP"
+            }
+          } finally {
+            $archive.Dispose()
+          }
+
       - name: Upload Windows setup.exe
         uses: actions/upload-artifact@v6
         with:
           name: 3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}
           path: installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe
           if-no-files-found: error
+      - name: Upload installer ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: 3D-Perspective-FX-Installer-ZIP-v${{ env.PLUGIN_BUILD_VERSION }}
+          path: installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip
+          if-no-files-found: error
+
       - name: Upload plugin package contents
         uses: actions/upload-artifact@v6
         with:
@@ -176,3 +200,4 @@ jobs:
           files: |
             OBS-3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip
             installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.exe
+            installer-output/3D-Perspective-FX-v${{ env.PLUGIN_BUILD_VERSION }}.zip

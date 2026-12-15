@@ -1928,8 +1928,11 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
                 edgeDy=(bezierEdgeB.y-bezierEdgeA.y)*r.h;
                 haveBezierEdge=true;
             }
+            // Keyboard semantics are deliberately axis-based:
+            // Left/Right change the Bézier influence range (X parameter);
+            // Up/Down change curvature (Y value), independent of edge slope.
             const double dParam=std::abs(edgeDx)>1.0e-6?dx/edgeDx:0.0;
-            const double dCurve=(dy-edgeDy*dParam)/std::max(1.0,r.h);
+            const double dCurve=dy/std::max(1.0,r.h);
             obs_data_t *settings=obs_source_get_settings(filter);
             static const char *keys[4]={"curve_top_1","curve_top_2","curve_bottom_1","curve_bottom_2"};
             static const char *xKeys[4]={"curve_top_1_x","curve_top_2_x","curve_bottom_1_x","curve_bottom_2_x"};
@@ -1947,17 +1950,22 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
             obs_source_update(filter,settings);
             obs_data_release(settings);
 
-            // Keep the physical cursor centered on the moved diamond handle.
-            // Recompute its actual preview position from the updated control
-            // values so perspective and the paired edge geometry are respected.
+            // Rebase the active drag after every keyboard nudge. Cursor
+            // warping generates a MouseMove event; without rebasing, that
+            // event replays the original mouse-down delta and overwrites the
+            // keyboard adjustment.
             if (haveBezierEdge && r.w>0.0 && r.h>0.0) {
                 const double handleX=bezierEdgeA.x+
                     (bezierEdgeB.x-bezierEdgeA.x)*newX;
                 const double handleY=bezierEdgeA.y+
                     (bezierEdgeB.y-bezierEdgeA.y)*newX+newY;
+                dragStartBezierX=newX;
+                dragStartBezierValue=newY;
+                dragStartX=r.x+handleX*r.w;
+                dragStartY=r.y+handleY*r.h;
                 const QPoint localCursor(
-                    qRound((r.x+handleX*r.w)/dpr),
-                    qRound((r.y+handleY*r.h)/dpr));
+                    qRound(dragStartX/dpr),
+                    qRound(dragStartY/dpr));
                 QCursor::setPos(displayWidget->mapToGlobal(localCursor));
             }
             displayWidget->update();

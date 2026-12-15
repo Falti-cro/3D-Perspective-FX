@@ -185,6 +185,7 @@ jobs:
 
       # A workflow build on main does not move an existing release tag.
       # Use an explicit commit-message marker to move the release tag to this
+      # [publish-release] marker is intentionally required for publishing.
       # verified build; the tag push then starts the release-upload run.
       - name: Move release tag to this build
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-release]')

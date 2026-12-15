@@ -189,6 +189,19 @@ jobs:
           path: stage/**
           if-no-files-found: error
 
+      # A workflow build on main does not move an existing release tag.
+      # Use an explicit commit-message marker to move the release tag to this
+      # verified build; the tag push then starts the release-upload run.
+      - name: Move release tag to this build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-release]')
+        shell: pwsh
+        run: |
+          $tag = "v${{ env.PLUGIN_BUILD_VERSION }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag --force $tag $env:GITHUB_SHA
+          git push --force origin "refs/tags/$tag"
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
         uses: softprops/action-gh-release@v2

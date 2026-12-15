@@ -2102,7 +2102,71 @@ bool PinFXPreviewOverlay::eventFilter(QObject *watched, QEvent *event)
         obs_data_release(settings);
         const uint32_t sourceW = obs_source_get_base_width(source);
         const uint32_t sourceH = obs_source_get_base_height(source);
-        if (r.w > 0.0 && r.h > 0.0 && draggingWhole) {
+        if (r.w > 0.0 && r.h > 0.0 && draggingBezier >= 0) {
+            // Bézier editing is intentionally isolated from the corner state:
+            // this branch updates only the selected curve's X/Y control values.
+            const Corners corners = readCorners(filter);
+            double h[8];
+            if (solveHomography(corners, h)) {
+                const double inset = (1.0 - zoom) * 0.5;
+                const Point uv[4] = {
+                    rotateSourcePoint(inset, inset, rotation, zoom, sourceW, sourceH),
+                    rotateSourcePoint(1.0-inset, inset, rotation, zoom, sourceW, sourceH),
+                    rotateSourcePoint(1.0-inset, 1.0-inset, rotation, zoom, sourceW, sourceH),
+                    rotateSourcePoint(inset, 1.0-inset, rotation, zoom, sourceW, sourceH)
+                };
+                const int a = draggingBezier < 2 ? 0 : 3;
+                const int b = draggingBezier < 2 ? 1 : 2;
+                const Point edgeA = mapPoint(h, uv[a].x, uv[a].y);
+                const Point edgeB = mapPoint(h, uv[b].x, uv[b].y);
+                const double edgeDx = (edgeB.x - edgeA.x) * r.w;
+                const double edgeDy = (edgeB.y - edgeA.y) * r.h;
+                const double edgeLengthSquared = edgeDx*edgeDx + edgeDy*edgeDy;
+
+                if (edgeLengthSquared > 1.0e-8) {
+                    const double mouseX = mouse->position().x()*dpr;
+                    const double mouseY = mouse->position().y()*dpr;
+                    const double deltaX = mouseX - dragStartX;
+                    const double deltaY = mouseY - dragStartY;
+
+                    // Horizontal influence follows the edge direction.
+                    // Curvature remains an independent vertical offset.
+                    const double deltaAlongEdge =
+                        (deltaX*edgeDx + deltaY*edgeDy) / edgeLengthSquared;
+                    const double deltaCurve =
+                        (deltaY - deltaAlongEdge*edgeDy) / std::max(1.0, r.h);
+
+                    static const char *curveKeys[4] = {
+                        "curve_top_1", "curve_top_2",
+                        "curve_bottom_1", "curve_bottom_2"
+                    };
+                    static const char *positionKeys[4] = {
+                        "curve_top_1_x", "curve_top_2_x",
+                        "curve_bottom_1_x", "curve_bottom_2_x"
+                    };
+                    const int mate = draggingBezier % 2 == 0
+                        ? draggingBezier + 1 : draggingBezier - 1;
+                    const double minX = draggingBezier % 2 == 0 ? 0.05 : 0.10;
+                    const double maxX = draggingBezier % 2 == 0 ? 0.90 : 0.95;
+
+                    obs_data_t *curveSettings = obs_source_get_settings(filter);
+                    const double mateX = obs_data_get_double(curveSettings, positionKeys[mate]);
+                    const double candidateX = dragStartBezierX + deltaAlongEdge;
+                    const double limitedX = draggingBezier % 2 == 0
+                        ? std::min(candidateX, mateX - 0.05)
+                        : std::max(candidateX, mateX + 0.05);
+                    const double newX = std::clamp(limitedX, minX, maxX);
+                    const double newY = std::clamp(
+                        dragStartBezierValue + deltaCurve, -0.75, 0.75);
+
+                    obs_data_set_double(curveSettings, positionKeys[draggingBezier], newX);
+                    obs_data_set_double(curveSettings, curveKeys[draggingBezier], newY);
+                    obs_source_update(filter, curveSettings);
+                    obs_data_release(curveSettings);
+                    displayWidget->update();
+                }
+            }
+        } else if (r.w > 0.0 && r.h > 0.0 && draggingWhole) {
             const double currentX = (mouse->position().x() * dpr - r.x) / r.w;
             const double currentY = (mouse->position().y() * dpr - r.y) / r.h;
             double dx = currentX - dragStartX;
